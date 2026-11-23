@@ -1,0 +1,25 @@
+# Section 28 - Git Ignore Configuration
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+.vscode/
+.idea/
+
+*.log
+
+*.pyc
+*.pyo
+
+dist/
+build/
+*.egg-info/
+
+.streamlit/secrets.toml
+
+# OS-generated files
+.DS_Store
+Thumbs.db
