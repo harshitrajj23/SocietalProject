@@ -8,12 +8,52 @@ non-overlap (Section 34) and redundancy prevention (Section 35).
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 from data.models import Classroom, Conflict, Faculty, Laboratory, TimetableEntry
 from utils.logging_config import get_logger
 
 logger = get_logger("conflict_detector")
+
+
+def normalize_unavailable_slot(slot: str) -> str:
+    """Normalize a slot string for comparison (lowercase, spaces stripped)."""
+    return slot.strip().lower().replace(" ", "")
+
+
+def normalize_unavailable_slots(slots: List[str]) -> Set[str]:
+    """Normalize a list of unavailable slot strings into a set."""
+    return {normalize_unavailable_slot(s) for s in slots if s and s.strip()}
+
+
+def is_slot_unavailable(
+    day: str,
+    period: int,
+    unavailable_slots: Union[List[str], Set[str]],
+) -> bool:
+    """Check if (day, period) matches any unavailable slot for a faculty.
+
+    Matches against:
+    - {day}period{period} (e.g. 'mondayperiod1')
+    - {day}p{period}      (e.g. 'mondayp1')
+    - {day}_{period}      (e.g. 'monday_1')
+    - {day}               (e.g. 'monday', whole day)
+    """
+    if not unavailable_slots:
+        return False
+    if isinstance(unavailable_slots, set):
+        unavail_set = unavailable_slots
+    else:
+        unavail_set = normalize_unavailable_slots(unavailable_slots)
+
+    d = day.strip().lower()
+    slot_keys = [
+        f"{d}period{period}",
+        f"{d}p{period}",
+        f"{d}_{period}",
+        d,
+    ]
+    return any(k in unavail_set for k in slot_keys)
 
 
 class ConflictDetector:
@@ -241,9 +281,10 @@ class ConflictDetector:
 
         for f in faculty_list:
             if f.unavailable_slots:
-                # Normalize unavailable slots
-                unavail_set = {s.lower().replace(" ", "") for s in f.unavailable_slots}
-                unavailable_map[f.name.lower()] = unavail_set
+                fac_key = f.name.strip().lower()
+                if fac_key not in unavailable_map:
+                    unavailable_map[fac_key] = set()
+                unavailable_map[fac_key].update(normalize_unavailable_slots(f.unavailable_slots))
 
         for entry in entries:
             fac_lower = entry.faculty.strip().lower()
@@ -251,14 +292,7 @@ class ConflictDetector:
             if not unavail_set:
                 continue
 
-            slot_keys = [
-                f"{entry.day.lower()}period{entry.period}",
-                f"{entry.day.lower()}p{entry.period}",
-                f"{entry.day.lower()}_{entry.period}",
-                entry.day.lower(),
-            ]
-
-            if any(k in unavail_set for k in slot_keys):
+            if is_slot_unavailable(entry.day, entry.period, unavail_set):
                 conflicts.append(
                     Conflict(
                         conflict_type="FacultyAvailabilityConflict",
@@ -299,7 +333,21 @@ class ConflictDetector:
                     sem_label = f.semester or "All"
                     sec_label = f.section or "All"
 
-                if actual != f.required_hours:
+                if actual > f.required_hours:
+                    conflicts.append(
+                        Conflict(
+                            conflict_type="SubjectHourExcess",
+                            severity="HARD",
+                            semester=sem_label,
+                            section=sec_label,
+                            description=(
+                                f"Subject hour excess: '{f.subject.upper()}' for {sem_label} Sem "
+                                f"Section {sec_label} requires {f.required_hours} hours, but {actual} hours are scheduled "
+                                f"(scheduled {actual}, required {f.required_hours})."
+                            ),
+                        )
+                    )
+                elif actual < f.required_hours:
                     conflicts.append(
                         Conflict(
                             conflict_type="SubjectHourDiscrepancy",
@@ -308,7 +356,8 @@ class ConflictDetector:
                             section=sec_label,
                             description=(
                                 f"Subject hour discrepancy: '{f.subject.upper()}' for {sem_label} Sem "
-                                f"Section {sec_label} requires {f.required_hours} hours, but {actual} hours are scheduled."
+                                f"Section {sec_label} requires {f.required_hours} hours, but {actual} hours are scheduled "
+                                f"(scheduled {actual}, required {f.required_hours})."
                             ),
                         )
                     )

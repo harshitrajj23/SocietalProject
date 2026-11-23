@@ -10,13 +10,14 @@ Implements iterative conflict resolution complying with Section 13:
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ai.openai_client import TimetableOpenAIClient
 from ai.timetable_parser import parse_timetable_response
 from ai.timetable_prompt import SYSTEM_PROMPT, build_repair_user_prompt
 from config.settings import get_settings
 from data.models import Conflict, Timetable, TimetableEntry, ValidationResult
+from scheduler.conflict_detector import is_slot_unavailable, normalize_unavailable_slots
 from scheduler.constraint_validator import ConstraintValidator
 from utils.logging_config import get_logger
 
@@ -63,29 +64,29 @@ class TimetableRepairer:
             logger.info(f"Initiating repair attempt {attempts}/{self.max_attempts}...")
 
             # 1. Try LLM-based repair if client available and configured
-            repaired_via_llm = False
             if self.ai_client is not None and get_settings().is_api_key_valid:
                 try:
-                    repaired_via_llm = self._attempt_llm_repair(
+                    self._attempt_llm_repair(
                         current_timetable,
                         current_validation.hard_conflicts,
                         working_days,
                         periods,
                     )
                 except Exception as exc:
-                    logger.warning(f"LLM repair attempt {attempts} failed: {exc}")
+                    logger.warning(f"LLM repair attempt {attempts} failed: {type(exc).__name__}")
+                current_validation = self.validator.validate_timetable(current_timetable)
 
-            # 2. Fall back to / augment with deterministic heuristic slot repair
-            if not repaired_via_llm or not current_validation.is_valid:
+            # 2. Fall back to deterministic heuristic slot repair if still invalid
+            if not current_validation.is_valid:
                 current_timetable = self._heuristic_slot_repair(
                     current_timetable,
                     current_validation.hard_conflicts,
                     working_days,
                     periods,
                 )
+                current_validation = self.validator.validate_timetable(current_timetable)
 
-            # Re-validate after attempt
-            current_validation = self.validator.validate_timetable(current_timetable)
+            # 3. Check if timetable is now valid
             if current_validation.is_valid:
                 logger.info(f"Timetable successfully repaired on attempt {attempts}!")
                 break
@@ -140,6 +141,19 @@ class TimetableRepairer:
                 # Find matching entry
                 for idx, entry in enumerate(entries):
                     if entry.day == conflict.day and entry.period == conflict.period:
+                        if conflict.faculty and entry.faculty.lower() != conflict.faculty.lower():
+                            continue
+                        if conflict.room and entry.room and entry.room.lower() != conflict.room.lower():
+                            continue
+                        if (
+                            conflict.semester
+                            and conflict.section
+                            and (
+                                entry.semester.lower() != conflict.semester.lower()
+                                or entry.section.lower() != conflict.section.lower()
+                            )
+                        ):
+                            continue
                         # Try to find a collision-free slot (day, period, room)
                         free_slot = self._find_free_slot(
                             entry=entry,
@@ -187,6 +201,13 @@ class TimetableRepairer:
         if not candidate_rooms:
             candidate_rooms = [entry.room or "CR-101"]
 
+        # Collect unavailable slots for entry's faculty
+        fac_unavail: Set[str] = set()
+        faculty_list = getattr(self.validator, "faculty_list", []) or []
+        for f in faculty_list:
+            if f.name.strip().lower() == entry.faculty.strip().lower() and f.unavailable_slots:
+                fac_unavail.update(normalize_unavailable_slots(f.unavailable_slots))
+
         occupied_fac: set[Tuple[str, int]] = set()
         occupied_sec: set[Tuple[str, int]] = set()
         occupied_room: set[Tuple[str, int, str]] = set()
@@ -203,6 +224,12 @@ class TimetableRepairer:
 
         for day in working_days:
             for p in period_nums:
+                # Exclude conflicting entry's current slot so it cannot be moved back into the same slot
+                if day.lower() == entry.day.lower() and p == entry.period:
+                    continue
+                # Skip slot if faculty is unavailable
+                if is_slot_unavailable(day, p, fac_unavail):
+                    continue
                 slot = (day.lower(), p)
                 if slot not in occupied_fac and slot not in occupied_sec:
                     for rm in candidate_rooms:

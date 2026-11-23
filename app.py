@@ -223,7 +223,8 @@ def main() -> None:
             m4.metric("Subjects / Courses", subj_count)
             m5.metric("Semesters", sem_count)
 
-            with st.expander("🔍 View Normalized Data Tables"):
+            with st.container():
+                st.markdown("##### 🔍 Normalized Data Tables")
                 df_f_preview = pd.DataFrame([f.model_dump() for f in st.session_state.faculty_list])
                 st.markdown("**Faculty Assignments**")
                 st.dataframe(df_f_preview[["name", "department", "subject", "semester", "section", "theory_or_lab", "required_hours", "max_weekly_workload"]], use_container_width=True)

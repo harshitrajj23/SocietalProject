@@ -15,6 +15,7 @@ from ai.timetable_parser import parse_timetable_response
 from ai.timetable_prompt import SYSTEM_PROMPT, build_planning_user_prompt
 from config.settings import get_settings
 from data.models import Classroom, Faculty, Laboratory, Timetable, TimetableEntry, ValidationResult
+from scheduler.conflict_detector import is_slot_unavailable, normalize_unavailable_slots
 from scheduler.constraint_validator import ConstraintValidator
 from scheduler.feasibility import check_preflight_feasibility
 from scheduler.timetable_repair import TimetableRepairer
@@ -97,76 +98,85 @@ class TimetableGenerator:
         if not active_faculty:
             active_faculty = self.faculty_list
 
-        # Check Stage 1 infeasibility
-        infeasibility_errors = check_preflight_feasibility(
-            faculty_list=active_faculty,
-            classrooms=self.classrooms,
-            laboratories=self.laboratories,
-            working_days=self.working_days,
-            periods_per_day=len(self.periods),
-        )
+        orig_validator_faculty = self.validator.faculty_list
+        orig_detector_map = self.validator.detector.faculty_map
+        self.validator.faculty_list = active_faculty
+        self.validator.detector.faculty_map = {f.name.lower(): f for f in active_faculty}
 
-        if infeasibility_errors:
-            logger.error(f"Stage 1 detected impossible constraints: {infeasibility_errors}")
-            empty_tt = Timetable(academic_year=self.academic_year, semesters=target_semesters)
-            empty_val = self.validator.validate_timetable(empty_tt)
-            return empty_tt, empty_val, infeasibility_errors
+        try:
+            # Check Stage 1 infeasibility
+            infeasibility_errors = check_preflight_feasibility(
+                faculty_list=active_faculty,
+                classrooms=self.classrooms,
+                laboratories=self.laboratories,
+                working_days=self.working_days,
+                periods_per_day=len(self.periods),
+            )
 
-        update_progress("Stage 2: Generating timetable via intelligent planning engine...", 0.3)
+            if infeasibility_errors:
+                logger.error(f"Stage 1 detected impossible constraints: {infeasibility_errors}")
+                empty_tt = Timetable(academic_year=self.academic_year, semesters=target_semesters)
+                empty_val = self.validator.validate_timetable(empty_tt)
+                return empty_tt, empty_val, infeasibility_errors
 
-        timetable: Optional[Timetable] = None
+            update_progress("Stage 2: Generating timetable via intelligent planning engine...", 0.3)
 
-        # Attempt OpenAI generation if key is configured
-        if get_settings().is_api_key_valid:
-            try:
-                user_prompt = build_planning_user_prompt(
-                    faculty_list=active_faculty,
-                    classrooms=self.classrooms,
-                    laboratories=self.laboratories,
-                    working_days=self.working_days,
-                    periods=self.periods,
+            timetable: Optional[Timetable] = None
+
+            # Attempt OpenAI generation if key is configured
+            if get_settings().is_api_key_valid:
+                try:
+                    user_prompt = build_planning_user_prompt(
+                        faculty_list=active_faculty,
+                        classrooms=self.classrooms,
+                        laboratories=self.laboratories,
+                        working_days=self.working_days,
+                        periods=self.periods,
+                        target_semesters=target_semesters,
+                    )
+
+                    raw_output = self.ai_client.generate_completion(
+                        system_prompt=SYSTEM_PROMPT,
+                        user_prompt=user_prompt,
+                        model=self.model,
+                        temperature=self.temperature,
+                    )
+
+                    timetable, parse_err = parse_timetable_response(
+                        raw_output, default_academic_year=self.academic_year
+                    )
+                    if parse_err:
+                        logger.warning(f"Failed to parse LLM timetable output: {parse_err}. Using fallback planner.")
+                except Exception as exc:
+                    logger.warning(f"OpenAI planning failed: {exc}. Falling back to deterministic constraint planner.")
+
+            # Fallback or initialization if LLM response unavailable or empty
+            if not timetable or not timetable.entries:
+                update_progress("Constructing conflict-free timetable using deterministic planner...", 0.5)
+                timetable = self._generate_deterministic_timetable(
+                    active_faculty=active_faculty,
                     target_semesters=target_semesters,
                 )
 
-                raw_output = self.ai_client.generate_completion(
-                    system_prompt=SYSTEM_PROMPT,
-                    user_prompt=user_prompt,
-                    model=self.model,
-                    temperature=self.temperature,
+            update_progress("Validating timetable against hard and soft constraints...", 0.7)
+            validation_result = self.validator.validate_timetable(timetable)
+
+            # Automatic repair loop if needed
+            if not validation_result.is_valid:
+                update_progress("Repairing detected scheduling conflicts...", 0.85)
+                timetable, validation_result, attempts = self.repairer.repair_timetable(
+                    initial_timetable=timetable,
+                    initial_validation=validation_result,
+                    working_days=self.working_days,
+                    periods=self.periods,
                 )
+                logger.info(f"Repair process finished after {attempts} attempts.")
 
-                timetable, parse_err = parse_timetable_response(
-                    raw_output, default_academic_year=self.academic_year
-                )
-                if parse_err:
-                    logger.warning(f"Failed to parse LLM timetable output: {parse_err}. Using fallback planner.")
-            except Exception as exc:
-                logger.warning(f"OpenAI planning failed: {exc}. Falling back to deterministic constraint planner.")
-
-        # Fallback or initialization if LLM response unavailable or empty
-        if not timetable or not timetable.entries:
-            update_progress("Constructing conflict-free timetable using deterministic planner...", 0.5)
-            timetable = self._generate_deterministic_timetable(
-                active_faculty=active_faculty,
-                target_semesters=target_semesters,
-            )
-
-        update_progress("Validating timetable against hard and soft constraints...", 0.7)
-        validation_result = self.validator.validate_timetable(timetable)
-
-        # Automatic repair loop if needed
-        if not validation_result.is_valid:
-            update_progress("Repairing detected scheduling conflicts...", 0.85)
-            timetable, validation_result, attempts = self.repairer.repair_timetable(
-                initial_timetable=timetable,
-                initial_validation=validation_result,
-                working_days=self.working_days,
-                periods=self.periods,
-            )
-            logger.info(f"Repair process finished after {attempts} attempts.")
-
-        update_progress("Timetable generation completed successfully!", 1.0)
-        return timetable, validation_result, []
+            update_progress("Timetable generation completed successfully!", 1.0)
+            return timetable, validation_result, []
+        finally:
+            self.validator.faculty_list = orig_validator_faculty
+            self.validator.detector.faculty_map = orig_detector_map
 
     def _generate_deterministic_timetable(
         self,
@@ -186,6 +196,15 @@ class TimetableGenerator:
         occupied_classrooms: Set[Tuple[str, int, str]] = set()
         occupied_labs: Set[Tuple[str, int, str]] = set()
         occupied_sections: Set[Tuple[str, int, str, str]] = set()
+
+        # Map faculty unavailable slots
+        faculty_unavail_map: Dict[str, Set[str]] = {}
+        for f in self.faculty_list:
+            if f.unavailable_slots:
+                fac_key = f.name.strip().lower()
+                if fac_key not in faculty_unavail_map:
+                    faculty_unavail_map[fac_key] = set()
+                faculty_unavail_map[fac_key].update(normalize_unavailable_slots(f.unavailable_slots))
 
         # Default fallback rooms
         def_rooms = [c.room_number for c in self.classrooms] or ["CR-101", "CR-102", "CR-103", "CR-104"]
@@ -245,6 +264,11 @@ class TimetableGenerator:
                     break
                 for p_idx in range(len(self.periods) - block_size + 1):
                     consecutive_periods = [self.periods[p_idx + offset]["period"] for offset in range(block_size)]
+
+                    # Skip candidate slot if any period in block is unavailable for this faculty
+                    fac_unavail = faculty_unavail_map.get(fac_name.strip().lower(), set())
+                    if fac_unavail and any(is_slot_unavailable(day, p, fac_unavail) for p in consecutive_periods):
+                        continue
 
                     # Check collision for all periods in block
                     can_schedule = True

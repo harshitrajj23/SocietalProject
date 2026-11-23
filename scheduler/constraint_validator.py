@@ -84,6 +84,9 @@ class ConstraintValidator:
 
         is_valid = len(hard_conflicts) == 0
 
+        missing_hours = [c for c in hour_conflicts if c.conflict_type != "SubjectHourExcess"]
+        excess_hours = [c for c in hour_conflicts if c.conflict_type == "SubjectHourExcess"]
+
         summary_counts: Dict[str, int] = {
             "Faculty conflicts": len(fac_conflicts),
             "Class conflicts": len(sec_conflicts),
@@ -91,8 +94,8 @@ class ConstraintValidator:
             "Laboratory conflicts": len(lab_conflicts),
             "Workload violations": len(workload_conflicts),
             "Availability violations": len(avail_conflicts),
-            "Missing subject hours": len(hour_conflicts),
-            "Duplicate allocations": len(dup_conflicts),
+            "Missing subject hours": len(missing_hours),
+            "Duplicate allocations": len(dup_conflicts) + len(excess_hours),
         }
 
         # Build Section 12 compliant report text
@@ -107,6 +110,7 @@ class ConstraintValidator:
             f"Room conflicts: {summary_counts['Room conflicts']}",
             f"Laboratory conflicts: {summary_counts['Laboratory conflicts']}",
             f"Workload violations: {summary_counts['Workload violations']}",
+            f"Availability violations: {summary_counts['Availability violations']}",
             f"Missing subject hours: {summary_counts['Missing subject hours']}",
             f"Duplicate allocations: {summary_counts['Duplicate allocations']}",
         ]
