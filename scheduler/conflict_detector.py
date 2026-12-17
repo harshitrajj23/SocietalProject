@@ -26,6 +26,17 @@ def normalize_unavailable_slots(slots: List[str]) -> Set[str]:
     return {normalize_unavailable_slot(s) for s in slots if s and s.strip()}
 
 
+def is_facility_available(facility: Union[Classroom, Laboratory], day: str, period: int) -> bool:
+    """Return True if a classroom or laboratory permits scheduling on (day, period)."""
+    avail_days = {d.strip().lower() for d in (facility.available_days or []) if d and d.strip()}
+    if avail_days and day.strip().lower() not in avail_days:
+        return False
+    avail_periods = set(facility.available_periods or [])
+    if avail_periods and period not in avail_periods:
+        return False
+    return True
+
+
 def is_slot_unavailable(
     day: str,
     period: int,
@@ -307,6 +318,31 @@ class ConflictDetector:
                     )
                 )
 
+        return conflicts
+
+    def detect_room_availability_conflicts(self, entries: List[TimetableEntry]) -> List[Conflict]:
+        """Detect classrooms or laboratories scheduled outside their configured available windows."""
+        conflicts: List[Conflict] = []
+        for entry in entries:
+            room_key = entry.room.strip().lower()
+            if not room_key:
+                continue
+            is_lab = entry.session_type.lower() == "lab"
+            facility = self.lab_map.get(room_key) if is_lab else self.classroom_map.get(room_key)
+            if facility and not is_facility_available(facility, entry.day, entry.period):
+                conflicts.append(
+                    Conflict(
+                        conflict_type="RoomAvailabilityConflict",
+                        severity="HARD",
+                        day=entry.day,
+                        period=entry.period,
+                        room=entry.room,
+                        description=(
+                            f"Room availability conflict: '{entry.room}' is not available on "
+                            f"{entry.day} Period {entry.period}."
+                        ),
+                    )
+                )
         return conflicts
 
     def detect_subject_hour_discrepancies(

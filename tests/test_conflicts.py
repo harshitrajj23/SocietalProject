@@ -147,7 +147,8 @@ def test_sample_data_generation_respects_faculty_availability(monkeypatch):
     from scheduler.timetable_generator import TimetableGenerator
 
     # Mock settings with is_api_key_valid=False and clear cache
-    mock_settings = Settings(openai_api_key="")
+    mock_settings = Settings(anthropic_api_key="")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr("config.settings.get_settings", lambda *args, **kwargs: mock_settings)
     monkeypatch.setattr("scheduler.timetable_generator.get_settings", lambda *args, **kwargs: mock_settings)
@@ -195,7 +196,7 @@ def test_sample_data_generation_ai_timeout_fallback_respects_availability(monkey
     """Verify that when OpenAI generation raises APITimeoutError, generator falls back to deterministic planner."""
     from pathlib import Path
     from unittest.mock import MagicMock
-    import openai
+    import anthropic
     from config.settings import Settings
     from data.data_normalizer import map_columns
     from data.data_validator import (
@@ -206,7 +207,8 @@ def test_sample_data_generation_ai_timeout_fallback_respects_availability(monkey
     from data.excel_reader import read_excel_file
     from scheduler.timetable_generator import TimetableGenerator
 
-    mock_settings = Settings(openai_api_key="sk-testkey1234567890abcdef1234567890abcdef")
+    mock_settings = Settings(anthropic_api_key="sk-testkey1234567890abcdef1234567890abcdef")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-testkey1234567890abcdef1234567890abcdef")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-testkey1234567890abcdef1234567890abcdef")
     monkeypatch.setattr("config.settings.get_settings", lambda *args, **kwargs: mock_settings)
     monkeypatch.setattr("scheduler.timetable_generator.get_settings", lambda *args, **kwargs: mock_settings)
@@ -235,7 +237,7 @@ def test_sample_data_generation_ai_timeout_fallback_respects_availability(monkey
     )
 
     mock_ai = MagicMock()
-    mock_ai.generate_completion.side_effect = openai.APITimeoutError(request=MagicMock())
+    mock_ai.generate_completion.side_effect = anthropic.APITimeoutError(request=MagicMock())
     generator.ai_client = mock_ai
     generator.repairer.ai_client = mock_ai
 
@@ -264,7 +266,8 @@ def test_sample_data_generation_all_four_semesters(monkeypatch):
     from data.excel_reader import read_excel_file
     from scheduler.timetable_generator import TimetableGenerator
 
-    mock_settings = Settings(openai_api_key="")
+    mock_settings = Settings(anthropic_api_key="")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr("config.settings.get_settings", lambda *args, **kwargs: mock_settings)
     monkeypatch.setattr("scheduler.timetable_generator.get_settings", lambda *args, **kwargs: mock_settings)

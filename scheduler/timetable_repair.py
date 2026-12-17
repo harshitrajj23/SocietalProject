@@ -12,12 +12,16 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from ai.openai_client import TimetableOpenAIClient
+from ai.llm_client import TimetableLLMClient
 from ai.timetable_parser import parse_timetable_response
 from ai.timetable_prompt import SYSTEM_PROMPT, build_repair_user_prompt
 from config.settings import get_settings
 from data.models import Conflict, Timetable, TimetableEntry, ValidationResult
-from scheduler.conflict_detector import is_slot_unavailable, normalize_unavailable_slots
+from scheduler.conflict_detector import (
+    is_facility_available,
+    is_slot_unavailable,
+    normalize_unavailable_slots,
+)
 from scheduler.constraint_validator import ConstraintValidator
 from utils.logging_config import get_logger
 
@@ -30,7 +34,7 @@ class TimetableRepairer:
     def __init__(
         self,
         validator: ConstraintValidator,
-        ai_client: Optional[TimetableOpenAIClient] = None,
+        ai_client: Optional[TimetableLLMClient] = None,
         max_attempts: Optional[int] = None,
     ) -> None:
         self.validator = validator
@@ -222,6 +226,12 @@ class TimetableRepairer:
             if e.room:
                 occupied_room.add((e.day.lower(), e.period, e.room.lower()))
 
+        fac_obj_map = (
+            {lab.lab_name.lower(): lab for lab in self.validator.laboratories}
+            if is_lab
+            else {c.room_number.lower(): c for c in self.validator.classrooms}
+        )
+
         for day in working_days:
             for p in period_nums:
                 # Exclude conflicting entry's current slot so it cannot be moved back into the same slot
@@ -233,7 +243,11 @@ class TimetableRepairer:
                 slot = (day.lower(), p)
                 if slot not in occupied_fac and slot not in occupied_sec:
                     for rm in candidate_rooms:
-                        if (day.lower(), p, rm.lower()) not in occupied_room:
-                            return day, p, rm
+                        if (day.lower(), p, rm.lower()) in occupied_room:
+                            continue
+                        fac_obj = fac_obj_map.get(rm.lower())
+                        if fac_obj and not is_facility_available(fac_obj, day, p):
+                            continue
+                        return day, p, rm
 
         return None

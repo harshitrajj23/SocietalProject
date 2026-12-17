@@ -17,6 +17,7 @@ from typing import Optional
 _REDACTION_PATTERNS = [
     re.compile(r"sk-[a-zA-Z0-9_\-]{16,}", re.IGNORECASE),
     re.compile(r"bearer\s+[a-zA-Z0-9_\-\.]{16,}", re.IGNORECASE),
+    re.compile(r"x-api-key\s*[:=]\s*['\"]?([a-zA-Z0-9_\-]{8,})['\"]?", re.IGNORECASE),
     re.compile(r"api[_-]?key\s*[:=]\s*['\"]?([a-zA-Z0-9_\-]{8,})['\"]?", re.IGNORECASE),
     re.compile(r"secret\s*[:=]\s*['\"]?([a-zA-Z0-9_\-]{8,})['\"]?", re.IGNORECASE),
 ]
@@ -27,8 +28,7 @@ class SecretRedactingFormatter(logging.Formatter):
 
     def __init__(self, fmt: Optional[str] = None, datefmt: Optional[str] = None) -> None:
         super().__init__(fmt=fmt, datefmt=datefmt)
-        # Fetch current OPENAI_API_KEY from env if present to redact exact match
-        self._exact_secret = os.getenv("OPENAI_API_KEY", "").strip()
+        self._exact_secret = os.getenv("ANTHROPIC_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
 
     def format(self, record: logging.LogRecord) -> str:
         """Format log message and sanitize any sensitive information.
@@ -42,9 +42,14 @@ class SecretRedactingFormatter(logging.Formatter):
         original_msg = super().format(record)
         sanitized = original_msg
 
-        # Redact exact configured key if non-empty and not generic placeholder
-        if self._exact_secret and len(self._exact_secret) > 6 and "placeholder" not in self._exact_secret:
-            sanitized = sanitized.replace(self._exact_secret, "[REDACTED_API_KEY]")
+        # Dynamically check current env keys as well as initial secret
+        for secret_val in (
+            self._exact_secret,
+            os.getenv("ANTHROPIC_API_KEY", "").strip(),
+            os.getenv("OPENAI_API_KEY", "").strip(),
+        ):
+            if secret_val and len(secret_val) > 6 and "placeholder" not in secret_val.lower():
+                sanitized = sanitized.replace(secret_val, "[REDACTED_API_KEY]")
 
         # Redact pattern matches
         for pattern in _REDACTION_PATTERNS:

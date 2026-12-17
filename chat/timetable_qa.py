@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional
 
-from ai.openai_client import TimetableOpenAIClient
+from ai.llm_client import TimetableLLMClient
 from config.settings import get_settings
 from data.models import Classroom, Faculty, Laboratory, Timetable, TimetableEntry
 from utils.logging_config import get_logger
@@ -27,13 +27,13 @@ class TimetableQAEngine:
         faculty_list: Optional[List[Faculty]] = None,
         classrooms: Optional[List[Classroom]] = None,
         laboratories: Optional[List[Laboratory]] = None,
-        ai_client: Optional[TimetableOpenAIClient] = None,
+        ai_client: Optional[TimetableLLMClient] = None,
     ) -> None:
         self.timetable = timetable
         self.faculty_list = faculty_list or []
         self.classrooms = classrooms or []
         self.laboratories = laboratories or []
-        self.ai_client = ai_client or TimetableOpenAIClient()
+        self.ai_client = ai_client or TimetableLLMClient()
 
     def update_context(self, timetable: Timetable) -> None:
         """Update current active timetable reference."""

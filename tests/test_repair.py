@@ -2,10 +2,10 @@
 
 import json
 from unittest.mock import MagicMock, patch
-import openai
+import anthropic
 import pytest
 
-from ai.openai_client import TimetableOpenAIClient
+from ai.llm_client import TimetableLLMClient
 from data.models import Classroom, Faculty, Timetable, TimetableEntry
 from scheduler.constraint_validator import ConstraintValidator
 from scheduler.timetable_repair import TimetableRepairer
@@ -31,7 +31,7 @@ def test_setup():
 def test_repair_loop_breaks_once_then_fixes(test_setup, monkeypatch):
     """Verify repair loop when LLM breaks the timetable initially and fixes it on attempt 1."""
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     # Initial timetable with a room collision: both in CR-101 on Monday Period 1
     conflicting_tt = Timetable(
@@ -51,7 +51,7 @@ def test_repair_loop_breaks_once_then_fixes(test_setup, monkeypatch):
     assert not initial_val.is_valid
 
     # Mock AI Client to return fixed timetable (Physics moved to CR-102)
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     fixed_json_response = """
     {
       "academic_year": "2026-2027",
@@ -80,7 +80,7 @@ def test_repair_loop_breaks_once_then_fixes(test_setup, monkeypatch):
 def test_repair_loop_never_fixes(test_setup, monkeypatch):
     """Verify repair loop when LLM never resolves conflicts; confirms unresolved status and FAIL."""
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     conflicting_tt = Timetable(
         academic_year="2026-2027",
@@ -98,7 +98,7 @@ def test_repair_loop_never_fixes(test_setup, monkeypatch):
     initial_val = validator.validate_timetable(conflicting_tt)
 
     # Mock AI client that repeatedly returns the exact same unresolved conflict
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     unresolved_response = """
     {
       "academic_year": "2026-2027",
@@ -136,7 +136,7 @@ def test_mock_attempt_llm_repair_valid_assert_heuristic_not_called(test_setup, m
     final result is_valid is True.
     """
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     conflicting_tt = Timetable(
         academic_year="2026-2027",
@@ -154,7 +154,7 @@ def test_mock_attempt_llm_repair_valid_assert_heuristic_not_called(test_setup, m
     initial_val = validator.validate_timetable(conflicting_tt)
     assert not initial_val.is_valid
 
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     repairer = TimetableRepairer(validator=validator, ai_client=mock_ai, max_attempts=3)
 
     def side_effect_make_valid(tt, conflicts, days, periods_arg):
@@ -194,7 +194,7 @@ def test_mock_attempt_llm_repair_leaves_conflicts_heuristic_called(test_setup, m
     Assert heuristic is called, and result is_valid is True only if heuristic actually fixes them.
     """
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     conflicting_tt = Timetable(
         academic_year="2026-2027",
@@ -213,7 +213,7 @@ def test_mock_attempt_llm_repair_leaves_conflicts_heuristic_called(test_setup, m
     assert not initial_val.is_valid
 
     # Case 1: Heuristic fixes the remaining conflicts
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     repairer = TimetableRepairer(validator=validator, ai_client=mock_ai, max_attempts=3)
 
     # LLM returns True but does not fix conflicts (entries remain conflicting)
@@ -255,7 +255,7 @@ def test_mock_attempt_llm_repair_json_error_fallback_to_heuristic(test_setup, mo
     """
     import logging
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     conflicting_tt = Timetable(
         academic_year="2026-2027",
@@ -273,7 +273,7 @@ def test_mock_attempt_llm_repair_json_error_fallback_to_heuristic(test_setup, mo
     initial_val = validator.validate_timetable(conflicting_tt)
 
     raw_model_garbage = "RAW_UNPARSED_MODEL_RESPONSE_xyz987_UNFENCED"
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     repairer = TimetableRepairer(validator=validator, ai_client=mock_ai, max_attempts=3)
 
     with caplog.at_level(logging.INFO), \
@@ -302,7 +302,7 @@ def test_mock_attempt_llm_repair_timeout_fallback_to_heuristic(test_setup, monke
     """
     import logging
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     conflicting_tt = Timetable(
         academic_year="2026-2027",
@@ -319,10 +319,10 @@ def test_mock_attempt_llm_repair_timeout_fallback_to_heuristic(test_setup, monke
     )
     initial_val = validator.validate_timetable(conflicting_tt)
 
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     repairer = TimetableRepairer(validator=validator, ai_client=mock_ai, max_attempts=3)
 
-    timeout_err = openai.APITimeoutError(request=MagicMock(url="https://api.openai.com/v1/chat/completions"))
+    timeout_err = anthropic.APITimeoutError(request=MagicMock())
 
     with caplog.at_level(logging.INFO), \
          patch.object(repairer, "_attempt_llm_repair", side_effect=timeout_err), \
@@ -343,7 +343,7 @@ def test_mock_attempt_llm_repair_timeout_fallback_to_heuristic(test_setup, monke
 def test_repair_failure_assert_is_valid_false_and_status_fail(test_setup, monkeypatch):
     """(e) In every case where no valid timetable results, assert is_valid is False and report text contains 'Status: FAIL'."""
     validator, working_days, periods = test_setup
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key-valid-12345")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "mock-anthropic-key-valid-12345")
 
     conflicting_tt = Timetable(
         academic_year="2026-2027",
@@ -360,7 +360,7 @@ def test_repair_failure_assert_is_valid_false_and_status_fail(test_setup, monkey
     )
     initial_val = validator.validate_timetable(conflicting_tt)
 
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     repairer = TimetableRepairer(validator=validator, ai_client=mock_ai, max_attempts=2)
 
     # Subcase 1: Heuristic disabled, LLM fails/returns unchanged

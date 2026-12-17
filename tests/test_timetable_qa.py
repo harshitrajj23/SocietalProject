@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 import pytest
 
-from ai.openai_client import TimetableOpenAIClient
+from ai.llm_client import TimetableLLMClient
 from chat.timetable_qa import TimetableQAEngine
 from data.models import Faculty, Laboratory, Timetable, TimetableEntry
 
@@ -52,7 +52,7 @@ def qa_engine_setup():
         Laboratory(lab_id="L2", lab_name="AI & Robotics Lab"),
     ]
 
-    mock_ai = MagicMock(spec=TimetableOpenAIClient)
+    mock_ai = MagicMock(spec=TimetableLLMClient)
     engine = TimetableQAEngine(
         timetable=tt,
         faculty_list=faculty_list,

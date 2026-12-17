@@ -13,8 +13,8 @@ from utils.logging_config import SecretRedactingFormatter
 def test_section_27_exact_missing_api_key_message():
     """Section 27: Verify the exact user-facing message when API key is missing."""
     expected = (
-        "OpenAI API key is not configured. Please create a .env file using "
-        ".env.example and add your OpenAI API key."
+        "Anthropic API key is not configured. Please create a .env file using "
+        ".env.example and add your Anthropic API key."
     )
     assert get_api_key_missing_message() == expected
     assert API_KEY_MISSING_MESSAGE == expected
@@ -22,8 +22,8 @@ def test_section_27_exact_missing_api_key_message():
 
 def test_section_27_masked_api_key():
     """Section 27: Verify Settings never exposes actual API key value."""
-    secret = "sk-proj-1234567890abcdef1234567890"
-    s = Settings(openai_api_key=secret)
+    secret = "sk-ant-api03-1234567890abcdef1234567890"
+    s = Settings(anthropic_api_key=secret)
     masked = s.get_masked_api_key()
     assert secret not in masked
     assert secret not in str(s)
@@ -65,7 +65,7 @@ def test_section_37_secret_redaction_in_logging():
     """Section 37: Verify logger automatically redacts API keys and secrets."""
     formatter = SecretRedactingFormatter()
     raw_message = (
-        "Error authenticating with key sk-proj-supersecretkey9876543210 and Bearer eyJhbGciOiJIUzI1NiJ9"
+        "Error authenticating with key sk-ant-api03-supersecretkey9876543210 and Bearer eyJhbGciOiJIUzI1NiJ9"
     )
 
     import logging
@@ -75,5 +75,5 @@ def test_section_37_secret_redaction_in_logging():
     )
     formatted = formatter.format(record)
 
-    assert "sk-proj-supersecretkey9876543210" not in formatted
+    assert "sk-ant-api03-supersecretkey9876543210" not in formatted
     assert "[REDACTED_SECRET]" in formatted

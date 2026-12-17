@@ -66,9 +66,11 @@ class ConstraintValidator:
         workload_conflicts = self.detector.detect_workload_conflicts(entries, self.faculty_list)
         hard_conflicts.extend(workload_conflicts)
 
-        # 6. Faculty availability conflicts
+        # 6. Faculty and room availability conflicts
         avail_conflicts = self.detector.detect_availability_conflicts(entries, self.faculty_list)
+        room_avail_conflicts = self.detector.detect_room_availability_conflicts(entries)
         hard_conflicts.extend(avail_conflicts)
+        hard_conflicts.extend(room_avail_conflicts)
 
         # 7. Duplicate entries
         dup_conflicts = self.detector.detect_duplicate_entries(entries)
@@ -93,7 +95,7 @@ class ConstraintValidator:
             "Room conflicts": len(room_conflicts),
             "Laboratory conflicts": len(lab_conflicts),
             "Workload violations": len(workload_conflicts),
-            "Availability violations": len(avail_conflicts),
+            "Availability violations": len(avail_conflicts) + len(room_avail_conflicts),
             "Missing subject hours": len(missing_hours),
             "Duplicate allocations": len(dup_conflicts) + len(excess_hours),
         }

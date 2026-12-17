@@ -91,10 +91,12 @@ def _create_semester_grid(
 ) -> pd.DataFrame:
     """Convert semester entries into Day x Period matrix with rich cell descriptions."""
     grid: Dict[str, Dict[str, str]] = {day: {f"Period {p}": "-" for p in range(1, periods_count + 1)} for day in days}
+    multi_section = len({e.section for e in entries}) > 1
 
     for e in entries:
         if e.day in grid and f"Period {e.period}" in grid[e.day]:
-            cell_desc = f"{e.subject} ({e.session_type})\n{e.faculty}\n{e.room}"
+            sec_prefix = f"[Sec {e.section}] " if multi_section else ""
+            cell_desc = f"{sec_prefix}{e.subject} ({e.session_type})\n{e.faculty}\n{e.room}"
             existing = grid[e.day][f"Period {e.period}"]
             if existing == "-":
                 grid[e.day][f"Period {e.period}"] = cell_desc

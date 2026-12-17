@@ -19,7 +19,7 @@ def test_section_29_directory_and_file_layout():
         "data/data_validator.py",
         "data/data_normalizer.py",
         "data/models.py",
-        "ai/openai_client.py",
+        "ai/llm_client.py",
         "ai/timetable_prompt.py",
         "ai/timetable_parser.py",
         "scheduler/timetable_generator.py",
@@ -52,7 +52,7 @@ def test_section_30_pinned_requirements():
         "openpyxl",
         "pydantic",
         "python-dotenv",
-        "openai",
+        "anthropic",
         "xlsxwriter",
         "reportlab",
         "pytest",
@@ -71,4 +71,3 @@ def test_app_import_cleanly():
     import importlib
     app_module = importlib.import_module("app")
     assert app_module is not None
-
